@@ -34,6 +34,9 @@ local leftBattleEvent = packet("LeftBattle", packet.Any)
 local charactersFolder = workspace:WaitForChild("Players")
 local botsFolder = workspace:WaitForChild("Bots")
 local spawnsFolder = workspace:WaitForChild("Spawns")
+local battleOverlapParameters = OverlapParams.new()
+battleOverlapParameters.FilterType = Enum.RaycastFilterType.Include
+battleOverlapParameters.FilterDescendantsInstances = { charactersFolder }
 
 local seed = math.random(1, 56565656)
 local randomGenerator = Random.new(seed)
@@ -63,8 +66,6 @@ local CLOSE_DISTANCE = 10
 
 local TURN_SMOOTHNESS = 0.6
 local TURN_TOLERANCE = 0.99
-
-local FAR_AWAY_CFRAME = CFrame.new(0, -1000, 0)
 
 local ATTACK_CHANCES = {
 	Light = 60,
@@ -276,12 +277,21 @@ function BotsManager:spawnBot(spawnPart: BasePart)
 	self.ChaseRadius = spawnPart:GetAttribute("Radius")
 
 	local botModel = self.Model
+	local humanoid = self.Humanoid
+	local rootPart = self.RootPart
+	for _, track in self.Tracks do
+		track:Stop(0)
+	end
 
 	local _, botSize = botModel:GetBoundingBox()
 	local groundHeight = spawnPart.Position.Y + spawnPart.Size.Y / 2
 	local Position = Vector3.new(spawnPart.Position.X, groundHeight + botSize.Y / 2, spawnPart.Position.Z)
 	botModel:PivotTo(CFrame.new(Position))
 	botModel.Parent = botsFolder
+	rootPart.AssemblyLinearVelocity = Vector3.zero
+	rootPart.AssemblyAngularVelocity = Vector3.zero
+	humanoid:Move(Vector3.zero)
+	humanoid:MoveTo(rootPart.Position)
 
 	spawnedBots[botModel] = self
 
@@ -290,13 +300,15 @@ end
 
 function BotsManager:despawnBot()
 	self.Active = false
+	self.Target = nil
+	self.AttackCooldown = 0
 
 	local botModel = self.Model
-
-	task.defer(function()
-		botModel:PivotTo(FAR_AWAY_CFRAME) -- botModel.Parent = nil
-		spawnedBots[botModel] = nil
-	end)
+	for _, track in self.Tracks do
+		track:Stop(0)
+	end
+	botModel.Parent = nil
+	spawnedBots[botModel] = nil
 
 	self.State = "Idle"
 	self.ActualHealth = self.TotalHealth
@@ -310,10 +322,12 @@ function BotsManager:despawnBot()
 
 	self:checkPlayersInBattle()
 
-	despawnedBots[self.Name] = self
+	despawnedBots[self.SpawnPart] = self
 
 	task.delay(RESPAWN_TIME, function()
-		self.SpawnPart:SetAttribute("Active", false)
+		if self.SpawnPart then
+			self.SpawnPart:SetAttribute("Active", false)
+		end
 	end)
 end
 
@@ -336,7 +350,8 @@ function BotsManager:takeDamage(player: Player, attackData: { CoreDamage: number
 	local bodyPartName = BODY_PARTS[partName]
 	local bodyPartValues = self.BodyParts[bodyPartName]
 
-	local damageReduction = (self.Toughness / 100)
+	-- Toughness 100 means normal damage; larger values reduce damage.
+	local damageReduction = math.max(self.Toughness, 1) / 100
 	local coreDamage = (attackData.CoreDamage * criticalMultiplier) / damageReduction
 	local breakDamage = coreDamage * attackData.BreakMultiplier
 	local stunDamage = coreDamage * attackData.StunMultiplier * bodyPartValues.StunMultiplier
@@ -394,7 +409,7 @@ function BotsManager:takeDamage(player: Player, attackData: { CoreDamage: number
 end
 
 function BotsManager:breakPart(bodyPartName: string)
-	self.BodyParts[bodyPartName].health = 0
+	self.BodyParts[bodyPartName].ActualHealth = 0
 
 	self.State = "Broke"
 	self:animateState()
@@ -492,9 +507,9 @@ function BotsManager:checkPlayersInBattle()
 		return
 	end
 
-	for _, character in charactersFolder:GetChildren() do
-		local distance = (character.PrimaryPart.Position - self.SpawnPosition).Magnitude
-		if distance < distanceLimit then
+	for _, part in workspace:GetPartBoundsInRadius(self.SpawnPosition, distanceLimit, battleOverlapParameters) do
+		local character = part:FindFirstAncestorOfClass("Model")
+		if character and character.Parent == charactersFolder and character.PrimaryPart and (character.PrimaryPart.Position - self.SpawnPosition).Magnitude < distanceLimit then
 			closeCharacters[character] = true
 		end
 	end
@@ -644,12 +659,6 @@ end
 
 function BotsManager:activate()
 	self.Active = true
-
-	task.defer(function()
-		while task.wait(THINK_RATE) and self.Active do
-			self:think()
-		end
-	end)
 end
 
 local function createCoreAnimations()
@@ -671,7 +680,6 @@ local function createAttackAnimations()
 				local animationInstance = Instance.new("Animation")
 				animationInstance.Name = attackTable.Name
 				animationInstance.AnimationId = `rbxassetid://{attackTable.AnimationId}`
-				animationInstance.Parent = animationsFolder
 
 				animationsCache[botName][attackTable.Name] = animationInstance
 			end
@@ -687,6 +695,16 @@ end
 
 local function setupBots()
 	task.defer(function()
+		while task.wait(THINK_RATE) do
+			for _, bot in spawnedBots do
+				if bot.Active then
+					bot:think()
+				end
+			end
+		end
+	end)
+
+	task.defer(function()
 		while task.wait(1) do
 			for _, spawnPart in spawnsFolder:GetChildren() do
 				if spawnPart:GetAttribute("Active") then
@@ -695,13 +713,20 @@ local function setupBots()
 
 				local botName = spawnPart:GetAttribute("Bot")
 
-				if not despawnedBots[botName] then
+				if not despawnedBots[spawnPart] then
 					local bot = BotsManager.createBot(botName)
-					despawnedBots[botName] = bot
+					if not bot then
+						continue
+					end
+
+					despawnedBots[spawnPart] = bot
 				end
 
-				despawnedBots[botName]:spawnBot(spawnPart)
-				despawnedBots[botName] = nil
+				local bot = despawnedBots[spawnPart]
+				if bot then
+					bot:spawnBot(spawnPart)
+					despawnedBots[spawnPart] = nil
+				end
 
 				task.wait(0.05)
 			end

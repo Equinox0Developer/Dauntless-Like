@@ -135,5 +135,7 @@
             ]
         }
     },
-    "luau-lsp.studioPlugin.maximumRequestBodySize": "20mb"
+    "luau-lsp.studioPlugin.maximumRequestBodySize": "20mb",
+    "luau-lsp.server.baseLuaurc": "c:\\Users\\Equinox\\AppData\\Roaming\\Code\\User\\workspaceStorage\\46b059799324983428aec001c7c7e68f\\StarHub-Community.shared-require-complement\\shared-require.base.luaurc",
+    "luau-lsp.server.path": "c:\\Users\\Equinox\\AppData\\Roaming\\Code\\User\\globalStorage\\starhub-community.shared-require-complement\\patched-luau-lsp\\v2-4bfcd6543c9149e93970877f-446c6e88\\luau-lsp.exe"
 }

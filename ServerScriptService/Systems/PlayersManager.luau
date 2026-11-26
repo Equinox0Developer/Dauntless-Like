@@ -31,6 +31,7 @@ export type playerTable = typeof(setmetatable(
 		Name: string,
 		Character: Model?,
 		Active: boolean,
+		ActivationGeneration: number,
 		TotalHealth: number,
 		ActualHealth: number,
 		TotalStamina: number,
@@ -53,7 +54,11 @@ function PlayersManager:takeDamage(damage: number)
 
 	if newHealth <= 0 then
 		self.Active = false
-		character.Humanoid.Health = 0
+		self.ActivationGeneration += 1
+		local humanoid = character:FindFirstChildOfClass("Humanoid")
+		if humanoid then
+			humanoid.Health = 0
+		end
 	end
 end
 
@@ -86,9 +91,15 @@ end
 
 function PlayersManager:activate()
 	self.Active = true
+	self.ActivationGeneration += 1
+	local generation = self.ActivationGeneration
 
 	task.defer(function()
-		while task.wait(UPDATE_RATE) and self.Active do
+		while self.Active and self.ActivationGeneration == generation do
+			task.wait(UPDATE_RATE)
+			if not self.Active or self.ActivationGeneration ~= generation then
+				break
+			end
 			self:update()
 		end
 	end)
@@ -111,16 +122,39 @@ function PlayersManager.setupModels(player: Player, character: Model)
 		end
 	end
 
-	local weaponName
-
-	repeat
-		weaponName = player:GetAttribute("Weapon")
+	local weaponName = player:GetAttribute("Weapon")
+	while not weaponName and player.Parent and player.Character == character and character.Parent do
 		task.wait(0.05)
-	until weaponName
+		weaponName = player:GetAttribute("Weapon")
+	end
 
-	local weaponModel = weaponsAssets:FindFirstChild(weaponName):Clone()
-	weaponModel.Handle.Main.Part0 = character:WaitForChild("RightHand")
-	weaponModel:PivotTo(character:WaitForChild("RightHand").CFrame)
+	if not weaponName or not player.Parent or player.Character ~= character or not character.Parent then
+		return
+	end
+
+	local weaponTemplate = weaponsAssets:FindFirstChild(weaponName)
+	if not weaponTemplate then
+		warn(`Weapon asset '{weaponName}' was not found for {player.Name}`)
+		return
+	end
+
+	local rightHand = character:FindFirstChild("RightHand") or character:WaitForChild("RightHand", 5)
+	if not rightHand or not rightHand:IsA("BasePart") or player.Character ~= character or not character.Parent then
+		return
+	end
+
+	local weaponModel = weaponTemplate:Clone()
+	local handle = weaponModel:FindFirstChild("Handle")
+
+	local main = handle and handle:FindFirstChild("Main")
+	if not main or not (main:IsA("JointInstance") or main:IsA("WeldConstraint")) then
+		weaponModel:Destroy()
+		warn(`Weapon asset '{weaponName}' has no valid Handle.Main joint`)
+		return
+	end
+
+	main.Part0 = rightHand
+	weaponModel:PivotTo(rightHand.CFrame)
 	weaponModel.Parent = character
 end
 
@@ -132,11 +166,20 @@ function PlayersManager.characterAdded(playerTable: playerTable, model: Model)
 	playerTable:updateAttributes()
 	PlayersManager.setupModels(playerTable.Player, model)
 
+	if playerTable.Character ~= model or playerTable.Player.Character ~= model then
+		return
+	end
+
 	playerTable:activate()
 end
 
-function PlayersManager.characterRemoving(playerTable: playerTable)
+function PlayersManager.characterRemoving(playerTable: playerTable, model: Model)
+	if playerTable.Character ~= model then
+		return
+	end
+
 	playerTable.Active = false
+	playerTable.ActivationGeneration += 1
 	playerTable.Character = nil
 end
 
@@ -150,6 +193,7 @@ function PlayersManager.createPlayer(player: Player)
 		Name = player.Name,
 		Character = nil,
 		Active = false,
+		ActivationGeneration = 0,
 		TotalHealth = 100,
 		ActualHealth = 80,
 		TotalStamina = 100,
@@ -171,7 +215,7 @@ function PlayersManager.createPlayer(player: Player)
 	end)
 
 	player.CharacterRemoving:Connect(function(model: Model)
-		PlayersManager.characterRemoving(playerTable)
+		PlayersManager.characterRemoving(playerTable, model)
 	end)
 
 	player:SetAttribute("Table", true)
