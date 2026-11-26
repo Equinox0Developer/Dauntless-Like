@@ -31,7 +31,7 @@ local randomGenerator = Random.new(seed)
 
 --// Tables
 local violationCounts = {}
-local slonessHistory = {}
+local slownessHistory = {}
 
 --// Constants
 local VIOLATION_TOLERANCE = 1.5
@@ -94,7 +94,7 @@ local function checkSpeedViolation(player: Player, character: Model, allowedSpee
 			return
 		end
 
-		if slonessHistory[player] ~= myGen then
+		if slownessHistory[player] ~= myGen then
 			return
 		end
 
@@ -130,8 +130,8 @@ local function applySlowness(player: Player, character: Model, humanoid: Humanoi
 	humanoid.WalkSpeed = allowedSpeed
 	humanoid.JumpPower = 0
 
-	local actualSlow = (slonessHistory[player] or 0) + 1
-	slonessHistory[player] = actualSlow
+	local actualSlow = (slownessHistory[player] or 0) + 1
+	slownessHistory[player] = actualSlow
 
 	checkSpeedViolation(player, character, allowedSpeed, duration, actualSlow)
 
@@ -141,7 +141,7 @@ local function applySlowness(player: Player, character: Model, humanoid: Humanoi
 		end
 
 		-- Só restaura se for a slowness mais recente
-		if slonessHistory[player] ~= actualSlow then
+		if slownessHistory[player] ~= actualSlow then
 			return
 		end
 
